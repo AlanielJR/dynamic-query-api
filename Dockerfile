@@ -35,8 +35,9 @@ COPY --from=dependencies /app/node_modules ./node_modules
 COPY server.js ./
 COPY lib/      ./lib/
 
-# Asignar permisos al usuario no-root
-RUN chown -R appuser:appgroup /app
+# Crear directorio de logs con permisos correctos ANTES de cambiar usuario
+# Si no existe al momento del mount, Docker lo crea como root y el appuser no puede escribir
+RUN mkdir -p /app/logs && chown -R appuser:appgroup /app
 
 USER appuser
 

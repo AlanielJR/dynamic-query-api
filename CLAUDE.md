@@ -33,6 +33,8 @@ Las credenciales de conexión se almacenan cifradas con AES-256-GCM en una base 
 │   ├── logger.js              # Escritura NDJSON en logs/traces-YYYY-MM-DD.log
 │   ├── query-executor.js      # Ejecutor multi-motor (MSSQL, PostgreSQL, MySQL)
 │   └── crypto.js              # encrypt / decrypt AES-256-GCM
+├── lib/aprobaciones/          # config, calipso, procam, service (aprobaciones pendientes)
+├── sql/                       # Scripts T-SQL fijos (pendientes_balanceado / pendientes_insumos)
 ├── logs/                      # Archivos de traza diarios (auto-generado)
 │   └── traces-YYYY-MM-DD.log
 ├── Documentacion/
@@ -134,6 +136,23 @@ Los valores devueltos son el resultado AES-256-GCM **codificado en Base64**. El 
 
 ---
 
+### Aprobaciones pendientes — `/api/aprobaciones`
+
+| Método | Ruta                            | Descripción                                              |
+|--------|---------------------------------|----------------------------------------------------------|
+| POST   | `/api/aprobaciones/pendientes`  | Calipso → Procam → solicitudes pendientes con cálculo    |
+| POST   | `/api/aprobaciones/solicitudes` | Solo lectura de Calipso agrupada por base (diagnóstico)  |
+
+**Body:** `{ "tipo": "balanceado" | "insumos", "proveedor": "AS" | "RO" | "SA" | "AZ" }` (ambos obligatorios; `proveedor` fuera de esos valores o ausente = 400).
+
+- `proveedor` es el código del esquema operativo de Calipso y define la base Procam (`lib/aprobaciones/config.js`): AS→Procam45, RO→Procam41, SA→Procam40, AZ→Procam39.
+- Calipso es la BD de registro (`REGISTRY_DB_*`). Las credenciales de Procam salen de la conexión `PROCAM_CONNECTION_ID` en `TABLE_CONNECTIONS`.
+- Antes de leer Calipso se leen de `HandheldPsg.dbo.Cam_SolicitudesAprobacion` todos los `JournalId` (aprobados o no; `lib/aprobaciones/handheld.js`, credenciales `HANDHELD_*`). Calipso devuelve solo solicitudes en estado `A` cuyo `NUMERODOCUMENTO` **no** esté en esa lista. Si falla esa lectura → 502 `HANDHELD_ERROR`; si la tabla está vacía no se excluye nada.
+- **Autoaprobación (solo `pendientes`, solo balanceado):** las filas de `excluidas` con motivo "Sin excedente" (cálculo completo y `EXCEDENTE <= 0`) se registran en `Cam_SolicitudesAprobacion` ejecutando el SP `HandheldPsg.dbo.Cam_SP_RegistroCamaronera(@diario=solicitud, @camaronera=proyecto, @piscina, @aprobado=1)` una vez por solicitud (el SP fija `NoAprobado=0` y `FechaEnvio=GETDATE()`; el usuario del API no tiene INSERT directo en la tabla); si el `JournalId` ya existe no se vuelve a registrar (`handheld.registrarAprobadas`). Si la misma solicitud tiene otra fila con excedente no se aprueba. Se apaga con `HANDHELD_AUTOAPROBAR=false` (por defecto `true`). El resultado va en `resumen.autoAprobadas` (`habilitado`, `candidatas`, `insertadas`, `yaExistian`), cada fila afectada trae `autoAprobada: true`, y un fallo del insert no corta la respuesta (advertencia `HANDHELD_INSERT_ERROR`). Se necesita permiso EXECUTE del usuario `HANDHELD_USER` sobre ese SP.
+- El cálculo corre como script T-SQL fijo en `sql/` (`pendientes_balanceado.sql`, `pendientes_insumos.sql`) vía `runMssqlScript()` de `lib/query-executor.js`. Nunca se arma SQL con texto del request.
+- Cada fila de `excluidas` trae `proveedor` y `proyecto` (AS = AguaDulce, etc.). Si falla una base Procam no se corta: va en `resumen.porBase[].ok=false` + advertencia `BASE_PROCAM_ERROR`. Si fallan todas → 502 `PROCAM_ERROR`. Si falla Calipso → 502 `CALIPSO_ERROR`.
+- `pendientes_balanceado.sql` replica `dbo.funcfca` (el usuario de la API no tiene EXECUTE). Si `funcfca` cambia en Procam, actualizar ese bloque. Sin SELECT sobre `dbo.COS` el FCA se calcula sin raleos y se devuelve la advertencia `FCA_SIN_RALEOS`.
+
 ## Trazabilidad
 
 Cada request se registra automáticamente en un archivo de log diario. **No hay escritura en BD.**
@@ -179,6 +198,16 @@ REGISTRY_DB_PASSWORD=password
 
 # Nombre de la tabla de conexiones (configurable)
 TABLE_CONNECTIONS=api_connections
+
+# Aprobaciones pendientes
+PROCAM_CONNECTION_ID=procam_sql   # connection_id del servidor SQL Server con las bases Procam
+APROBACIONES_TIMEOUT=120000
+HANDHELD_HOST=            # SQL Server con HandheldPsg (tabla intermedia de aprobaciones)
+HANDHELD_PORT=1433
+HANDHELD_DB=HandheldPsg
+HANDHELD_USER=
+HANDHELD_PASSWORD=
+HANDHELD_AUTOAPROBAR=true  # false = no registrar balanceado sin excedente como aprobado
 ```
 
 ---

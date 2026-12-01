@@ -20,6 +20,7 @@ const connections           = require('./lib/connections');
 const traces                = require('./lib/traces');
 const { executeQuery }      = require('./lib/query-executor');
 const { encrypt }           = require('./lib/crypto');
+const aprobaciones          = require('./lib/aprobaciones/service');
 
 // ── Middleware global ────────────────────────────────────────
 app.use(express.json({ limit: '1mb' }));
@@ -239,6 +240,66 @@ app.post('/api/query', requireApiKey, async (req, res) => {
 });
 
 // ============================================================
+//  APROBACIONES PENDIENTES  —  /api/aprobaciones/*
+// ============================================================
+
+/**
+ * Handler comun para los endpoints de aprobaciones.
+ * Body: { tipo: "balanceado" | "insumos", proveedor: "AS" | "RO" | "SA" | "AZ" }
+ */
+function aprobacionesHandler(path, fn) {
+  return async (req, res) => {
+    const startTime = Date.now();
+    const requestId = Date.now().toString(36).toUpperCase();
+    const clientIp  = getClientIp(req);
+    const body      = req.body || {};
+
+    try {
+      const data       = await fn({ tipo: body.tipo, proveedor: body.proveedor });
+      const execTimeMs = Date.now() - startTime;
+
+      const totalRes = data.resultados ? data.resultados.length
+        : (data.bases || []).reduce((a, b) => a + b.cabecera.length, 0);
+
+      writeTrace({
+        requestId, timestamp: new Date().toISOString(), ip: clientIp,
+        method: 'POST', path, execTimeMs, api: 'json',
+        queryType: 'APROBACIONES:' + data.tipo + ':' + data.proveedor,
+        success: true, rowCount: totalRes,
+      });
+
+      return res.json(Object.assign(
+        { success: true, executionTimeMs: execTimeMs, timestamp: new Date().toISOString() },
+        data
+      ));
+    } catch (err) {
+      const execTimeMs = Date.now() - startTime;
+      const code       = err.code       || 'INTERNAL_ERROR';
+      const status     = err.httpStatus || 500;
+
+      writeTrace({
+        requestId, timestamp: new Date().toISOString(), ip: clientIp,
+        method: 'POST', path, execTimeMs, api: 'json',
+        success: false, errorCode: code, errorMessage: err.message,
+      });
+
+      return res.status(status).json({
+        success: false,
+        error:   { code, message: err.message, timestamp: new Date().toISOString() },
+      });
+    }
+  };
+}
+
+// Flujo completo: Calipso -> Procam -> resultado
+app.post('/api/aprobaciones/pendientes', requireApiKey,
+  aprobacionesHandler('/api/aprobaciones/pendientes', aprobaciones.pendientes));
+
+// Diagnostico: solo lectura de Calipso agrupada por base
+app.post('/api/aprobaciones/solicitudes', requireApiKey,
+  aprobacionesHandler('/api/aprobaciones/solicitudes', aprobaciones.solicitudes));
+
+// ============================================================
 //  MIDDLEWARE GLOBAL DE ERRORES
 //  Captura cualquier error no manejado: JSON inválido,
 //  errores de middleware, rutas inexistentes, etc.
@@ -330,6 +391,8 @@ async function startServer() {
     console.log('================================================');
     console.log(`  POST  http://localhost:${PORT}/api/query`);
     console.log(`  POST  http://localhost:${PORT}/api/connections`);
+    console.log(`  POST  http://localhost:${PORT}/api/aprobaciones/pendientes`);
+    console.log(`  POST  http://localhost:${PORT}/api/aprobaciones/solicitudes`);
     console.log('------------------------------------------------');
     console.log(`  API Key      : ${API_KEY}`);
     console.log(`  Bloqueados   : ${BLOCKED_COMMANDS.join(', ')}`);

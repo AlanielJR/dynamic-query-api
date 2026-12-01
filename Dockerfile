@@ -34,6 +34,7 @@ COPY --from=dependencies /app/node_modules ./node_modules
 # Copiar código fuente
 COPY server.js ./
 COPY lib/      ./lib/
+COPY sql/      ./sql/
 
 # Crear directorio de logs con permisos correctos ANTES de cambiar usuario
 # Si no existe al momento del mount, Docker lo crea como root y el appuser no puede escribir

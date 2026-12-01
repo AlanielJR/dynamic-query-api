@@ -48,6 +48,16 @@ services:
       - REGISTRY_DB_PASSWORD=${REGISTRY_DB_PASSWORD}
       - TABLE_CONNECTIONS=${TABLE_CONNECTIONS:-api_connections}
 
+      # ── Aprobaciones pendientes ───────────────────────────
+      - PROCAM_CONNECTION_ID=${PROCAM_CONNECTION_ID:-procam_sql}
+      - APROBACIONES_TIMEOUT=${APROBACIONES_TIMEOUT:-120000}
+      - HANDHELD_HOST=${HANDHELD_HOST:-}
+      - HANDHELD_PORT=${HANDHELD_PORT:-1433}
+      - HANDHELD_DB=${HANDHELD_DB:-HandheldPsg}
+      - HANDHELD_USER=${HANDHELD_USER:-}
+      - HANDHELD_PASSWORD=${HANDHELD_PASSWORD:-}
+      - HANDHELD_AUTOAPROBAR=${HANDHELD_AUTOAPROBAR:-true}
+
     # Carga todas las variables del archivo .env
     env_file:
       - .env
